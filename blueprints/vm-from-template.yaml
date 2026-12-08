@@ -130,6 +130,10 @@ grains:
       authentication:
         - '{{ .inputs.["vCenter Credential"] }}'
       version: 1.5.7
+      # Torque's auto-tagging adds a key/value map to every resource, but the
+      # vSphere provider's `tags` attribute is a set of vCenter tag IDs.
+      tags:
+        auto-tag: false
       inputs:
         - datacenter: '{{ .inputs.Datacenter }}'
         - resource_pool: '{{ .inputs.["Resource Pool"] }}'
