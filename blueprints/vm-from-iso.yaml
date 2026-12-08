@@ -1,0 +1,159 @@
+spec_version: 2
+description: >
+  Create an empty virtual machine that boots from an ISO file already on a
+  datastore - the starting point for an OS installation (interactive from the
+  VM console, or unattended if the ISO carries its own answer file). Nothing is
+  downloaded: the ISO is picked from the datastore.
+
+inputs:
+  Agent:
+    type: agent
+    description: Torque agent (a Kubernetes agent that can reach vCenter on port 443).
+  vCenter Credential:
+    type: credentials
+    allowed-credential-providers:
+      - vsphere
+    description: vSphere credential (Credentials > vSphere). Used by Terraform and by the dropdowns below.
+
+  Datacenter:
+    type: input-source
+    source-name: vcenter
+    depends-on: Agent, vCenter Credential
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: datacenter
+  Resource Pool:
+    type: input-source
+    source-name: vcenter
+    description: Cluster/Resources, <esxi-host>/Resources, or a resource pool.
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: resource-pool
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  Datastore:
+    type: input-source
+    source-name: vcenter
+    description: Datastore for the VM's disk.
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: datastore
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  Network:
+    type: input-source
+    source-name: vcenter
+    description: Port group for the VM's network adapter.
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: network
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  Folder:
+    type: input-source
+    source-name: vcenter
+    description: VM folder (/ for the datacenter root).
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: vm-folder-path
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  ISO Datastore:
+    type: input-source
+    source-name: vcenter
+    description: Datastore that holds the ISO file.
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: datastore
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+      - show_datastore_space: 'false'
+  ISO File:
+    type: input-source
+    source-name: vcenter
+    description: The ISO to boot from (all .iso files on the ISO datastore).
+    depends-on: Agent, vCenter Credential, Datacenter, ISO Datastore
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: datastore-file
+      - datacenter_name: '{{ .inputs.Datacenter }}'
+      - datastore_name: '{{ .inputs.["ISO Datastore"] }}'
+      - preliminary_wildcard_filter: '*.iso'
+
+  VM Name:
+    type: string
+    default: torque-iso-vm
+    description: The environment ID is appended to keep names unique.
+  Guest OS:
+    type: string
+    default: ubuntu64Guest
+    allowed-values:
+      - ubuntu64Guest
+      - rhel9_64Guest
+      - rhel8_64Guest
+      - otherLinux64Guest
+      - windows2019srv_64Guest
+      - windows2019srvNext_64Guest
+    description: vSphere guest OS type (sets defaults such as the disk controller).
+  Firmware:
+    type: string
+    default: efi
+    allowed-values: ["efi", "bios"]
+  CPUs:
+    type: string
+    default: "2"
+    allowed-values: ["1", "2", "4", "8"]
+  Memory MB:
+    type: string
+    default: "4096"
+    allowed-values: ["2048", "4096", "8192", "16384"]
+  Disk GB:
+    type: string
+    default: "40"
+
+outputs:
+  VM Name:
+    value: '{{ .grains.vm.outputs.vm_name }}'
+  Next Step:
+    value: Open the VM console in vCenter to run the installer.
+
+grains:
+  vm:
+    kind: terraform
+    spec:
+      source:
+        store: torque-vcenter-samples
+        path: terraform/vm-from-iso
+      agent:
+        name: '{{ .inputs.Agent }}'
+      authentication:
+        - '{{ .inputs.["vCenter Credential"] }}'
+      version: 1.5.7
+      # Torque's auto-tagging adds a key/value map to every resource, but the
+      # vSphere provider's `tags` attribute is a set of vCenter tag IDs.
+      tags:
+        auto-tag: false
+      inputs:
+        - datacenter: '{{ .inputs.Datacenter }}'
+        - resource_pool: '{{ .inputs.["Resource Pool"] }}'
+        - datastore: '{{ .inputs.Datastore }}'
+        - network: '{{ .inputs.Network }}'
+        - folder: '{{ .inputs.Folder }}'
+        - iso_datastore: '{{ .inputs.["ISO Datastore"] }}'
+        - iso_path: '{{ .inputs.["ISO File"] }}'
+        - vm_name: '{{ .inputs.["VM Name"] }}-{{ envid | downcase }}'
+        - guest_id: '{{ .inputs.["Guest OS"] }}'
+        - firmware: '{{ .inputs.Firmware }}'
+        - cpus: '{{ .inputs.CPUs }}'
+        - memory_mb: '{{ .inputs.["Memory MB"] }}'
+        - disk_gb: '{{ .inputs.["Disk GB"] }}'
+      outputs:
+        - vm_name
+        - vm_moid

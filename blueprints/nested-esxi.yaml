@@ -1,0 +1,259 @@
+spec_version: 2
+description: >
+  Install VMware ESXi as a virtual machine (nested ESXi), unattended. Takes a stock
+  ESXi installer ISO from a datastore, adds a kickstart answer file (root password,
+  host name, network), boots a VM with nested virtualization from it, and waits
+  until the new host answers. Ending the environment deletes the VM and the
+  generated ISO.
+
+inputs:
+  Agent:
+    type: agent
+    description: Torque agent (a Kubernetes agent that can reach vCenter and the ESXi hosts on port 443).
+  vCenter Credential:
+    type: credentials
+    allowed-credential-providers:
+      - vsphere
+    description: vSphere credential (Credentials > vSphere). Used by Terraform, the shell steps, and the dropdowns below.
+
+  Datacenter:
+    type: input-source
+    source-name: vcenter
+    depends-on: Agent, vCenter Credential
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: datacenter
+  Resource Pool:
+    type: input-source
+    source-name: vcenter
+    description: Cluster/Resources, <esxi-host>/Resources, or a resource pool.
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: resource-pool
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  Datastore:
+    type: input-source
+    source-name: vcenter
+    description: Datastore for the nested host's disk and the generated ISO.
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: datastore
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  Network:
+    type: input-source
+    source-name: vcenter
+    description: Port group for the nested host's management network.
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: network
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  Folder:
+    type: input-source
+    source-name: vcenter
+    description: VM folder (/ for the datacenter root).
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: vm-folder-path
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  ISO Datastore:
+    type: input-source
+    source-name: vcenter
+    description: Datastore that holds the stock ESXi installer ISO.
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: datastore
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+      - show_datastore_space: 'false'
+  ESXi ISO:
+    type: input-source
+    source-name: vcenter
+    description: Stock ESXi installer ISO (VMware-VMvisor-Installer-*.iso).
+    depends-on: Agent, vCenter Credential, Datacenter, ISO Datastore
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: datastore-file
+      - datacenter_name: '{{ .inputs.Datacenter }}'
+      - datastore_name: '{{ .inputs.["ISO Datastore"] }}'
+      - preliminary_wildcard_filter: '*.iso'
+      - filter_pattern: '(?i)vmvisor|esxi'
+
+  Host Name:
+    type: string
+    default: nested-esxi
+    description: ESXi host name. The environment ID is appended.
+  Root Password:
+    type: string
+    sensitive: true
+    pattern: "^[^'\"\\\\ ]{8,40}$"
+    validation-description: 8-40 characters, no quotes, backslashes or spaces. ESXi also requires a mix of upper case, lower case, digits and symbols.
+  IP Address:
+    type: string
+    default: ""
+    optional: true
+    description: Static management IPv4 address. Leave empty for DHCP.
+  Netmask:
+    type: string
+    default: 255.255.255.0
+  Gateway:
+    type: string
+    default: ""
+    optional: true
+  DNS Server:
+    type: string
+    default: ""
+    optional: true
+  VLAN ID:
+    type: string
+    default: "0"
+    description: Management VLAN inside the nested host (0 = untagged).
+  Guest OS:
+    type: string
+    default: vmkernel7Guest
+    allowed-values: ["vmkernel8Guest", "vmkernel7Guest", "vmkernel65Guest"]
+    description: Match the ESXi version you install. The physical hosts must know the ID - vSphere 6.x only knows vmkernel65Guest.
+  CPUs:
+    type: string
+    default: "4"
+    allowed-values: ["2", "4", "8"]
+  Memory MB:
+    type: string
+    default: "8192"
+    allowed-values: ["8192", "16384", "32768"]
+    description: ESXi 7 and 8 need at least 8 GB.
+  Disk GB:
+    type: string
+    default: "40"
+  Allow Legacy CPU:
+    type: string
+    default: "false"
+    allowed-values: ["false", "true"]
+    description: Lab only - install on physical CPUs that this ESXi release no longer supports.
+
+outputs:
+  ESXi IP:
+    value: '{{ .grains.esxi-vm.outputs.ip_address }}'
+  ESXi URL:
+    value: '{{ .grains.verify.activities.deploy.commands.verify.outputs.esxi_url }}'
+  ESXi Version:
+    value: '{{ .grains.verify.activities.deploy.commands.verify.outputs.esxi_version }}'
+  VM Name:
+    value: '{{ .grains.esxi-vm.outputs.vm_name }}'
+
+grains:
+  # 1. Build an unattended installer ISO (stock ISO + kickstart) and upload it.
+  esxi-iso:
+    kind: shell
+    spec:
+      agent:
+        name: '{{ .inputs.Agent }}'
+      authentication:
+        - '{{ .inputs.["vCenter Credential"] }}'
+      # Values go in as environment variables, not on the command line: Torque
+      # prints each command in the grain log, so a password there would be visible.
+      env-vars:
+        - DATACENTER: '{{ .inputs.Datacenter }}'
+        - SRC_DATASTORE: '{{ .inputs.["ISO Datastore"] }}'
+        - SRC_ISO_PATH: '{{ .inputs.["ESXi ISO"] }}'
+        - DST_DATASTORE: '{{ .inputs.Datastore }}'
+        - DST_ISO_PATH: 'torque-nested-esxi/{{ envid | downcase }}.iso'
+        - ESXI_HOSTNAME: '{{ .inputs.["Host Name"] }}-{{ envid | downcase }}'
+        - ESXI_ROOT_PASSWORD: '{{ .inputs.["Root Password"] }}'
+        - ESXI_IP: '{{ .inputs.["IP Address"] }}'
+        - ESXI_NETMASK: '{{ .inputs.Netmask }}'
+        - ESXI_GATEWAY: '{{ .inputs.Gateway }}'
+        - ESXI_DNS: '{{ .inputs.["DNS Server"] }}'
+        - ESXI_VLAN: '{{ .inputs.["VLAN ID"] }}'
+        - ALLOW_LEGACY_CPU: '{{ .inputs.["Allow Legacy CPU"] }}'
+        - OUTPUTS_FILE: esxi-iso.out
+      files:
+        - source: torque-vcenter-samples
+          path: scripts/nested-esxi/build-esxi-iso.sh
+        - source: torque-vcenter-samples
+          path: scripts/nested-esxi/remaster_iso.py
+        - source: torque-vcenter-samples
+          path: scripts/nested-esxi/delete-esxi-iso.sh
+      activities:
+        deploy:
+          commands:
+            # The script writes its outputs to $OUTPUTS_FILE; sourcing that file
+            # exports them so Torque can read them as grain outputs.
+            - name: build
+              command: 'bash build-esxi-iso.sh && source esxi-iso.out'
+              outputs:
+                - iso_path
+        destroy:
+          commands:
+            - 'bash delete-esxi-iso.sh'
+
+  # 2. A VM with nested virtualization that boots the ISO. Installing takes
+  #    10-20 minutes; Terraform waits until ESXi reports its IP.
+  esxi-vm:
+    kind: terraform
+    depends-on: esxi-iso
+    spec:
+      source:
+        store: torque-vcenter-samples
+        path: terraform/vm-from-iso
+      agent:
+        name: '{{ .inputs.Agent }}'
+      authentication:
+        - '{{ .inputs.["vCenter Credential"] }}'
+      version: 1.5.7
+      tags:
+        auto-tag: false
+      inputs:
+        - datacenter: '{{ .inputs.Datacenter }}'
+        - resource_pool: '{{ .inputs.["Resource Pool"] }}'
+        - datastore: '{{ .inputs.Datastore }}'
+        - network: '{{ .inputs.Network }}'
+        - folder: '{{ .inputs.Folder }}'
+        - iso_datastore: '{{ .inputs.Datastore }}'
+        - iso_path: '{{ .grains.esxi-iso.activities.deploy.commands.build.outputs.iso_path }}'
+        - vm_name: '{{ .inputs.["Host Name"] }}-{{ envid | downcase }}'
+        - guest_id: '{{ .inputs.["Guest OS"] }}'
+        - firmware: efi
+        - cpus: '{{ .inputs.CPUs }}'
+        - memory_mb: '{{ .inputs.["Memory MB"] }}'
+        - disk_gb: '{{ .inputs.["Disk GB"] }}'
+        - network_adapter_type: vmxnet3
+        - nested_hv_enabled: 'true'
+        - wait_for_ip_minutes: '40'
+      outputs:
+        - vm_name
+        - ip_address
+
+  # 3. Check that the new host answers and the root password works.
+  verify:
+    kind: shell
+    depends-on: esxi-vm
+    spec:
+      agent:
+        name: '{{ .inputs.Agent }}'
+      env-vars:
+        - ESXI_IP: '{{ .grains.esxi-vm.outputs.ip_address }}'
+        - ESXI_ROOT_PASSWORD: '{{ .inputs.["Root Password"] }}'
+        - TIMEOUT_MINUTES: '20'
+        - OUTPUTS_FILE: verify.out
+      files:
+        - source: torque-vcenter-samples
+          path: scripts/nested-esxi/verify-esxi.sh
+      activities:
+        deploy:
+          commands:
+            - name: verify
+              command: 'bash verify-esxi.sh && source verify.out'
+              outputs:
+                - esxi_version
+                - esxi_url
