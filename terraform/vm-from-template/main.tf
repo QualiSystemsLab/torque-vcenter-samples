@@ -90,6 +90,15 @@ resource "vsphere_virtual_machine" "vm" {
     eagerly_scrub    = data.vsphere_virtual_machine.template.disks[0].eagerly_scrub
   }
 
+  # Templates made from an OVA often carry vApp properties, which vSphere
+  # delivers through a CD-ROM. Add one only when the template needs it.
+  dynamic "cdrom" {
+    for_each = length(data.vsphere_virtual_machine.template.vapp_transport) > 0 ? [1] : []
+    content {
+      client_device = true
+    }
+  }
+
   clone {
     template_uuid = data.vsphere_virtual_machine.template.id
 
