@@ -118,6 +118,14 @@ Guest customization (host name, static IP or DHCP) is the standard vSphere Linux
 template needs VMware Tools or open-vm-tools. For Windows templates or appliances, set *Customize
 Guest* to `false`, or extend `terraform/vm-from-template` with a `windows_options` block.
 
+Templates made from a cloud image (for example a VM deployed from the Ubuntu cloud OVA and turned
+into a template) configure themselves with cloud-init and don't take vSphere guest customization:
+the clone fails with *An error occurred while setting up network properties of the guest OS*. Set
+*Customize Guest* to `false` for those, or use `vm-from-ova-url`, which drives cloud-init directly.
+
+If the template has vApp properties (common for templates made from an OVA), the module adds the
+client CD-ROM that vSphere needs to deliver them.
+
 ### vm-from-ova-url
 
 Deploys an OVA or OVF from a URL. The runner pod downloads it and streams the disks to the ESXi host
@@ -165,7 +173,9 @@ Notes:
   promiscuous mode and forged transmits (or MAC learning on a distributed switch).
 - **`Allow Legacy CPU`:** adds `allowLegacyCPU=true`, which lets newer ESXi releases install on older
   physical CPUs. Unsupported by VMware; for labs only.
-- **Tested with:** ESXi 7.0 U2 installed on vSphere 6.x hosts. ESXi 8 uses the same kickstart
+- **Waiting for the IP.** ESXi reports its IP to vCenter but no routes, so the VM module turns off
+  the Terraform provider's "routable IP" check (`wait_for_guest_net_routable = false`).
+- **Tested with:** ESXi 7.0 U2 installed on vSphere 6.7 hosts. ESXi 8 uses the same kickstart
   and boot options, but it hasn't been tried with this blueprint yet. Use `vmkernel8Guest` on vSphere 8 hosts.
 
 ## Things worth knowing
