@@ -1,0 +1,152 @@
+spec_version: 2
+description: >
+  Clone a virtual machine from a VM template in vCenter. Optionally customizes the
+  Linux guest (host name, static IP or DHCP). Nothing is downloaded: the template
+  already lives in vCenter.
+
+inputs:
+  Agent:
+    type: agent
+    description: Torque agent (a Kubernetes agent that can reach vCenter on port 443).
+  vCenter Credential:
+    type: credentials
+    allowed-credential-providers:
+      - vsphere
+    description: vSphere credential (Credentials > vSphere). Used by Terraform and by the dropdowns below.
+
+  Datacenter:
+    type: input-source
+    source-name: vcenter
+    depends-on: Agent, vCenter Credential
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: datacenter
+  Resource Pool:
+    type: input-source
+    source-name: vcenter
+    description: Cluster/Resources, <esxi-host>/Resources, or a resource pool.
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: resource-pool
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  Datastore:
+    type: input-source
+    source-name: vcenter
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: datastore
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  Network:
+    type: input-source
+    source-name: vcenter
+    description: Port group for the VM's network adapter.
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: network
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  Folder:
+    type: input-source
+    source-name: vcenter
+    description: VM folder (/ for the datacenter root).
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: vm-folder-path
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+  Template:
+    type: input-source
+    source-name: vcenter
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: vm-template
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
+
+  VM Name:
+    type: string
+    default: torque-vm
+    description: The environment ID is appended to keep names unique.
+  CPUs:
+    type: string
+    default: "2"
+    allowed-values: ["1", "2", "4", "8"]
+  Memory MB:
+    type: string
+    default: "4096"
+    allowed-values: ["2048", "4096", "8192", "16384"]
+  Disk GB:
+    type: string
+    default: "0"
+    description: 0 keeps the template's disk size.
+  Customize Guest:
+    type: string
+    default: "true"
+    allowed-values: ["true", "false"]
+    description: Linux guest customization (needs VMware Tools in the template). Use false for Windows or appliances.
+  IP Address:
+    type: string
+    default: ""
+    optional: true
+    description: Static IPv4 address. Leave empty for DHCP.
+  Prefix Length:
+    type: string
+    default: "24"
+  Gateway:
+    type: string
+    default: ""
+    optional: true
+  DNS Servers:
+    type: string
+    default: ""
+    optional: true
+    description: Comma-separated, for a static IP.
+
+outputs:
+  VM Name:
+    value: '{{ .grains.vm.outputs.vm_name }}'
+  IP Address:
+    value: '{{ .grains.vm.outputs.ip_address }}'
+  VM MoID:
+    value: '{{ .grains.vm.outputs.vm_moid }}'
+
+grains:
+  vm:
+    kind: terraform
+    spec:
+      source:
+        store: torque-vcenter-samples
+        path: terraform/vm-from-template
+      agent:
+        name: '{{ .inputs.Agent }}'
+      authentication:
+        - '{{ .inputs.["vCenter Credential"] }}'
+      version: 1.5.7
+      inputs:
+        - datacenter: '{{ .inputs.Datacenter }}'
+        - resource_pool: '{{ .inputs.["Resource Pool"] }}'
+        - datastore: '{{ .inputs.Datastore }}'
+        - network: '{{ .inputs.Network }}'
+        - folder: '{{ .inputs.Folder }}'
+        - template: '{{ .inputs.Template }}'
+        - vm_name: '{{ .inputs.["VM Name"] }}-{{ envid | downcase }}'
+        - cpus: '{{ .inputs.CPUs }}'
+        - memory_mb: '{{ .inputs.["Memory MB"] }}'
+        - disk_gb: '{{ .inputs.["Disk GB"] }}'
+        - customize: '{{ .inputs.["Customize Guest"] }}'
+        - ip_address: '{{ .inputs.["IP Address"] }}'
+        - ip_prefix_length: '{{ .inputs.["Prefix Length"] }}'
+        - gateway: '{{ .inputs.Gateway }}'
+        - dns_servers: '{{ .inputs.["DNS Servers"] }}'
+      outputs:
+        - vm_name
+        - ip_address
+        - vm_moid
