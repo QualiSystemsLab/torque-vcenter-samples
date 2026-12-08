@@ -92,6 +92,9 @@ resource "vsphere_virtual_machine" "vm" {
   # installed OS reports its IP, as ESXi does.
   wait_for_guest_net_timeout = var.wait_for_ip_minutes
   wait_for_guest_ip_timeout  = var.wait_for_ip_minutes
+  # ESXi's guest info reports its IP but no routes, so the provider's default
+  # "routable IP" check would wait forever.
+  wait_for_guest_net_routable = false
 
   lifecycle {
     # The installer may eject the ISO; don't fight it on later updates.
