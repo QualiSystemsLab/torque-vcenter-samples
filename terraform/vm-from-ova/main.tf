@@ -105,6 +105,12 @@ data "vsphere_datastore" "ds" {
   datacenter_id = data.vsphere_datacenter.dc.id
 }
 
+# OVF deployment needs a concrete ESXi host to receive the disks.
+data "vsphere_host" "host" {
+  name          = var.host
+  datacenter_id = data.vsphere_datacenter.dc.id
+}
+
 data "vsphere_network" "net" {
   name          = var.network
   datacenter_id = data.vsphere_datacenter.dc.id
@@ -115,6 +121,7 @@ resource "vsphere_virtual_machine" "vm" {
   datacenter_id    = data.vsphere_datacenter.dc.id
   resource_pool_id = data.vsphere_resource_pool.pool.id
   datastore_id     = data.vsphere_datastore.ds.id
+  host_system_id   = data.vsphere_host.host.id
   folder           = local.folder
 
   num_cpus = var.cpus

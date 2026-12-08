@@ -33,6 +33,16 @@ inputs:
       - credential_name: '{{ .inputs.["vCenter Credential"] }}'
       - resource_type: resource-pool
       - filter_datacenter: '{{ .inputs.Datacenter }}'
+  Host:
+    type: input-source
+    source-name: vcenter
+    description: ESXi host that receives the OVA (must belong to the resource pool's cluster or be the standalone host).
+    depends-on: Agent, vCenter Credential, Datacenter
+    overrides:
+      - agent_name: '{{ .inputs.Agent }}'
+      - credential_name: '{{ .inputs.["vCenter Credential"] }}'
+      - resource_type: host
+      - filter_datacenter: '{{ .inputs.Datacenter }}'
   Datastore:
     type: input-source
     source-name: vcenter
@@ -141,6 +151,7 @@ grains:
       inputs:
         - datacenter: '{{ .inputs.Datacenter }}'
         - resource_pool: '{{ .inputs.["Resource Pool"] }}'
+        - host: '{{ .inputs.Host }}'
         - datastore: '{{ .inputs.Datastore }}'
         - network: '{{ .inputs.Network }}'
         - folder: '{{ .inputs.Folder }}'

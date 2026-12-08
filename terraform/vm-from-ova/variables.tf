@@ -19,6 +19,11 @@ variable "resource_pool" {
   type        = string
 }
 
+variable "host" {
+  description = "ESXi host (name as shown in vCenter) that receives the OVF disks. Must belong to the resource pool's cluster."
+  type        = string
+}
+
 variable "datastore" {
   type = string
 }
