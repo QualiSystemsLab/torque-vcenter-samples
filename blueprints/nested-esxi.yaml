@@ -160,6 +160,23 @@ grains:
         name: '{{ .inputs.Agent }}'
       authentication:
         - '{{ .inputs.["vCenter Credential"] }}'
+      # Values go in as environment variables, not on the command line: Torque
+      # prints each command in the grain log, so a password there would be visible.
+      env-vars:
+        - DATACENTER: '{{ .inputs.Datacenter }}'
+        - SRC_DATASTORE: '{{ .inputs.["ISO Datastore"] }}'
+        - SRC_ISO_PATH: '{{ .inputs.["ESXi ISO"] }}'
+        - DST_DATASTORE: '{{ .inputs.Datastore }}'
+        - DST_ISO_PATH: 'torque-nested-esxi/{{ envid | downcase }}.iso'
+        - ESXI_HOSTNAME: '{{ .inputs.["Host Name"] }}-{{ envid | downcase }}'
+        - ESXI_ROOT_PASSWORD: '{{ .inputs.["Root Password"] }}'
+        - ESXI_IP: '{{ .inputs.["IP Address"] }}'
+        - ESXI_NETMASK: '{{ .inputs.Netmask }}'
+        - ESXI_GATEWAY: '{{ .inputs.Gateway }}'
+        - ESXI_DNS: '{{ .inputs.["DNS Server"] }}'
+        - ESXI_VLAN: '{{ .inputs.["VLAN ID"] }}'
+        - ALLOW_LEGACY_CPU: '{{ .inputs.["Allow Legacy CPU"] }}'
+        - OUTPUTS_FILE: esxi-iso.out
       files:
         - source: torque-vcenter-samples
           path: scripts/nested-esxi/build-esxi-iso.sh
@@ -168,32 +185,15 @@ grains:
       activities:
         deploy:
           commands:
+            # The script writes its outputs to $OUTPUTS_FILE; sourcing that file
+            # exports them so Torque can read them as grain outputs.
             - name: build
-              command: >-
-                export DATACENTER='{{ .inputs.Datacenter }}'
-                SRC_DATASTORE='{{ .inputs.["ISO Datastore"] }}'
-                SRC_ISO_PATH='{{ .inputs.["ESXi ISO"] }}'
-                DST_DATASTORE='{{ .inputs.Datastore }}'
-                DST_ISO_PATH='torque-nested-esxi/{{ envid | downcase }}.iso'
-                ESXI_HOSTNAME='{{ .inputs.["Host Name"] }}-{{ envid | downcase }}'
-                ESXI_ROOT_PASSWORD='{{ .inputs.["Root Password"] }}'
-                ESXI_IP='{{ .inputs.["IP Address"] }}'
-                ESXI_NETMASK='{{ .inputs.Netmask }}'
-                ESXI_GATEWAY='{{ .inputs.Gateway }}'
-                ESXI_DNS='{{ .inputs.["DNS Server"] }}'
-                ESXI_VLAN='{{ .inputs.["VLAN ID"] }}'
-                ALLOW_LEGACY_CPU='{{ .inputs.["Allow Legacy CPU"] }}'
-                OUTPUTS_FILE=$PWD/esxi-iso.out
-                && bash build-esxi-iso.sh && source esxi-iso.out
+              command: 'bash build-esxi-iso.sh && source esxi-iso.out'
               outputs:
                 - iso_path
         destroy:
           commands:
-            - >-
-              export DATACENTER='{{ .inputs.Datacenter }}'
-              DST_DATASTORE='{{ .inputs.Datastore }}'
-              DST_ISO_PATH='torque-nested-esxi/{{ envid | downcase }}.iso'
-              && bash delete-esxi-iso.sh
+            - 'bash delete-esxi-iso.sh'
 
   # 2. A VM with nested virtualization that boots the ISO. Installing takes
   #    10-20 minutes; Terraform waits until ESXi reports its IP.
@@ -239,6 +239,11 @@ grains:
     spec:
       agent:
         name: '{{ .inputs.Agent }}'
+      env-vars:
+        - ESXI_IP: '{{ .grains.esxi-vm.outputs.ip_address }}'
+        - ESXI_ROOT_PASSWORD: '{{ .inputs.["Root Password"] }}'
+        - TIMEOUT_MINUTES: '20'
+        - OUTPUTS_FILE: verify.out
       files:
         - source: torque-vcenter-samples
           path: scripts/nested-esxi/verify-esxi.sh
@@ -246,12 +251,7 @@ grains:
         deploy:
           commands:
             - name: verify
-              command: >-
-                export ESXI_IP='{{ .grains.esxi-vm.outputs.ip_address }}'
-                ESXI_ROOT_PASSWORD='{{ .inputs.["Root Password"] }}'
-                TIMEOUT_MINUTES=20
-                OUTPUTS_FILE=$PWD/verify.out
-                && bash verify-esxi.sh && source verify.out
+              command: 'bash verify-esxi.sh && source verify.out'
               outputs:
                 - esxi_version
                 - esxi_url
