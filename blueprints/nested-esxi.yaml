@@ -181,6 +181,8 @@ grains:
         - source: torque-vcenter-samples
           path: scripts/nested-esxi/build-esxi-iso.sh
         - source: torque-vcenter-samples
+          path: scripts/nested-esxi/remaster_iso.py
+        - source: torque-vcenter-samples
           path: scripts/nested-esxi/delete-esxi-iso.sh
       activities:
         deploy:

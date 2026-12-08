@@ -22,7 +22,7 @@ file are **dropdowns filled live from vCenter**, through Torque's `vcenter` inpu
 Torque  ──►  Kubernetes agent (in your network)  ──►  vCenter :443 / ESXi hosts :443
                │
                ├─ Terraform grains (hashicorp/vsphere provider)
-               ├─ Shell grains (govc, xorriso)
+               ├─ Shell grains (govc, Python)
                └─ vcenter input source queries (launch-form dropdowns)
 ```
 
@@ -150,8 +150,10 @@ Installs ESXi in a VM, unattended:
    - optional VLAN
    - SSH enabled
 
-   It repacks the ISO with the kickstart inside and `ks=cdrom:/KS.CFG` on the boot line (`xorriso`), and
-   uploads it as `torque-nested-esxi/<environment-id>.iso`. Ending the environment deletes the ISO.
+   It repacks the ISO with the kickstart inside and `ks=cdrom:/KS.CFG` on the boot line, and uploads it as
+   `torque-nested-esxi/<environment-id>.iso`. Ending the environment deletes the ISO. The repack is pure
+   Python ([`pycdlib`](https://github.com/clalancette/pycdlib), installed to a temp dir), so the
+   runner needs no root and no extra tools. It keeps the BIOS and UEFI boot entries intact.
 2. **`esxi-vm`** (Terraform): a VM with nested hardware virtualization, EFI and vmxnet3 that boots the
    ISO. Terraform waits until the installed ESXi reports its IP (installation takes 10-20 minutes).
 3. **`verify`** (shell grain): waits for `https://<ip>/ui/` and logs in as root through the vSphere API.
@@ -192,6 +194,6 @@ terraform/
   vm-from-template/      clone + guest customization
   vm-from-ova/           OVA/OVF from URL + cloud-init
   vm-from-iso/           empty VM + datastore ISO (also used for nested ESXi)
-scripts/nested-esxi/     build / delete the kickstart ISO, verify the host
+scripts/nested-esxi/     build (remaster_iso.py) / delete the kickstart ISO, verify the host
 setup/                   create the vSphere credential and the vcenter input source (bash + PowerShell)
 ```

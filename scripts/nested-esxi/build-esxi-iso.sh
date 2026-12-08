@@ -4,6 +4,7 @@
 #   1. download the stock ISO from the datastore (govc)
 #   2. write a kickstart file (KS.CFG) from the inputs below
 #   3. repack the ISO with KS.CFG inside and "ks=cdrom:/KS.CFG" on the boot line
+#      (remaster_iso.py, pure Python - the runner needs no root and no xorriso)
 #   4. upload the new ISO to the datastore
 #
 # Runs in the Torque agent's runner pod. vCenter access comes from the vSphere
@@ -29,22 +30,17 @@ done
 [ -n "${VSPHERE_SERVER:-}" ] || die "VSPHERE_SERVER is not set - does the grain list the vSphere credential under authentication:?"
 ESXI_VLAN="${ESXI_VLAN:-0}"
 
-# ---- tools: govc + xorriso --------------------------------------------------
-install_pkg() {
-  local SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo"
-  if command -v apt-get >/dev/null; then
-    ($SUDO apt-get update -qq && DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq "$@") >/dev/null
-  elif command -v apk >/dev/null; then $SUDO apk add --no-cache -q "$@"
-  elif command -v dnf >/dev/null; then $SUDO dnf install -y -q "$@"
-  elif command -v yum >/dev/null; then $SUDO yum install -y -q "$@"
-  else die "no package manager found to install $*"; fi
-}
-command -v xorriso >/dev/null || { say "installing xorriso"; install_pkg xorriso; }
-BIN="$(mktemp -d)"; export PATH="$BIN:$PATH"
+# ---- tools: govc + pycdlib (no root needed) ---------------------------------
+TOOLS="$(mktemp -d)"; export PATH="$TOOLS/bin:$PATH"; mkdir -p "$TOOLS/bin"
 if ! command -v govc >/dev/null; then
   say "installing govc"
-  curl -fsSL https://github.com/vmware/govmomi/releases/latest/download/govc_Linux_x86_64.tar.gz | tar -xz -C "$BIN" govc
+  curl -fsSL https://github.com/vmware/govmomi/releases/latest/download/govc_Linux_x86_64.tar.gz | tar -xz -C "$TOOLS/bin" govc
 fi
+command -v python3 >/dev/null || die "python3 is required"
+say "installing pycdlib"
+python3 -m pip install -q --disable-pip-version-check --target "$TOOLS/py" pycdlib >/dev/null || die "pip install pycdlib failed"
+export PYTHONPATH="$TOOLS/py${PYTHONPATH:+:$PYTHONPATH}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 export GOVC_URL="$VSPHERE_SERVER" GOVC_USERNAME="$VSPHERE_USER" GOVC_PASSWORD="$VSPHERE_PASSWORD"
 export GOVC_DATACENTER="$DATACENTER"
@@ -52,13 +48,12 @@ export GOVC_DATACENTER="$DATACENTER"
 case "${VMWARE_VALIDATE_CERTS:-false}" in true|True|TRUE) export GOVC_INSECURE=false ;; *) export GOVC_INSECURE=true ;; esac
 govc about >/dev/null || die "cannot log in to vCenter $VSPHERE_SERVER"
 
-WORK="$(mktemp -d)"; trap 'rm -rf "$WORK" "$BIN"' EXIT
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK" "$TOOLS"' EXIT
 
 # ---- 1. download ------------------------------------------------------------
 say "downloading [$SRC_DATASTORE] $SRC_ISO_PATH"
 govc datastore.download -ds "$SRC_DATASTORE" "$SRC_ISO_PATH" "$WORK/src.iso"
 say "downloaded $(du -m "$WORK/src.iso" | cut -f1) MB"
-xorriso -indev "$WORK/src.iso" -toc >/dev/null 2>&1 || die "$SRC_ISO_PATH is not a readable ISO"
 
 # ---- 2. kickstart -----------------------------------------------------------
 VLAN_ARG=""; [ "$ESXI_VLAN" != "0" ] && VLAN_ARG=" --vlanid=$ESXI_VLAN"
@@ -99,28 +94,7 @@ say "kickstart network: $NET_LINE"
 BOOT_SUFFIX=" ks=cdrom:/KS.CFG"
 [ "${ALLOW_LEGACY_CPU:-false}" = "true" ] && BOOT_SUFFIX="$BOOT_SUFFIX allowLegacyCPU=true"
 
-extract() {  # extract the first of the given ISO paths that exists -> prints the path used
-  local out="$1"; shift
-  for p in "$@"; do
-    rm -f "$out"
-    xorriso -osirrox on -indev "$WORK/src.iso" -extract "$p" "$out" >/dev/null 2>&1 || true
-    [ -s "$out" ] && { echo "$p"; return 0; }
-  done
-  return 1
-}
-BIOS_CFG=$(extract "$WORK/bios.cfg" /boot.cfg /BOOT.CFG) || die "no boot.cfg in the ISO - is this an ESXi installer ISO?"
-EFI_CFG=$(extract "$WORK/efi.cfg" /efi/boot/boot.cfg /EFI/BOOT/BOOT.CFG) || EFI_CFG=""
-
-UPDATES=(-update "$WORK/bios.cfg" "$BIOS_CFG")
-[ -n "$EFI_CFG" ] && UPDATES+=(-update "$WORK/efi.cfg" "$EFI_CFG")
-for cfg in "$WORK/bios.cfg" ${EFI_CFG:+"$WORK/efi.cfg"}; do
-  grep -q '^kernelopt=' "$cfg" || die "no kernelopt= line in $cfg"
-  sed -i "/^kernelopt=/{/ks=/!s|\$|$BOOT_SUFFIX|}" "$cfg"
-  say "$(basename "$cfg"): $(grep '^kernelopt=' "$cfg")"
-done
-
-xorriso -indev "$WORK/src.iso" -outdev "$WORK/esxi-ks.iso" -boot_image any replay -pathspecs on \
-  "${UPDATES[@]}" -update "$WORK/KS.CFG" /KS.CFG -commit >/dev/null 2>&1 || die "xorriso repack failed"
+python3 "$HERE/remaster_iso.py" "$WORK/src.iso" "$WORK/esxi-ks.iso" "$WORK/KS.CFG" "$BOOT_SUFFIX"   || die "could not add the kickstart to $SRC_ISO_PATH - is it an ESXi installer ISO?"
 [ -s "$WORK/esxi-ks.iso" ] || die "repacked ISO is empty"
 say "repacked ISO: $(du -m "$WORK/esxi-ks.iso" | cut -f1) MB"
 
